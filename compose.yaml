@@ -1,0 +1,17 @@
+services:
+  prometheus:
+    image: prom/prometheus:v3.13.7
+
+    ports:
+      - "127.0.0.1:9090:9090"
+
+    volumes:
+        # 放配置
+      - ./prometheus:/etc/prometheus:ro
+        # 放数据 
+      - prometheus_data:/prometheus
+
+    mem_limit: 512m
+
+volumes:
+  prometheus_data:
