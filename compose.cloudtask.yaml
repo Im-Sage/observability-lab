@@ -1,0 +1,10 @@
+services:
+  api:
+    networks:
+      - default  # 保留cloudtask-go原有的默认网络,api被拉过来，加入到observability-labcompose
+      - monitoring # 同时加入监控网络
+
+networks:
+  monitoring:
+    external: true  # 这个compose不由当前命令新建，复用外部已经存在的Docker网络
+    name: observability-lab_default  # 网络名字
