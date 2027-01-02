@@ -1,0 +1,132 @@
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 15s
+
+tests:
+  # 1. Transient rate-limit spike (<1m pending window) must NOT fire; sustained >1m spike MUST fire.
+  - interval: 15s
+    input_series:
+      - series: 'cloudtask_rate_limit_rejected_total{job="cloudtask-api", pod="cloudtask-api-a", resource="task_read_origin"}'
+        values: '0 60 60 60 60 60 60 60 60 60'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CloudTaskOriginRateLimitHigh
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: CloudTaskOriginRateLimitHigh
+        exp_alerts: []
+
+  - interval: 15s
+    input_series:
+      - series: 'cloudtask_rate_limit_rejected_total{job="cloudtask-api", pod="cloudtask-api-a", resource="task_read_origin"}'
+        values: '0+30x16'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CloudTaskOriginRateLimitHigh
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: CloudTaskOriginRateLimitHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: cloudtask-api
+              category: traffic-protection
+            exp_annotations:
+              summary: "CloudTask 回源限流 (429) 速率异常"
+              description: "task_read_origin 最近 1m 限流拒绝速率持续超过 1 req/s（当前 2.00 req/s），请排查缓存命中率下降、Redis 异常或突发热点回源。"
+              runbook: "检查 Grafana 缓存命中率与 Redis 日志，确认 cloudtask_cache_requests_total{result=\"error\"} 与 cloudtask_db_load_slots_in_use 趋势。"
+
+  # 2. Sustained P99 > 250ms under active traffic (2 req/s > 0.5 req/s guard) fires after 2m.
+  - interval: 15s
+    input_series:
+      - series: 'cloudtask_http_request_duration_seconds_bucket{job="cloudtask-api", pod="cloudtask-api-a", method="GET", route="/tasks/:id", le="0.25"}'
+        values: '0+0x20'
+      - series: 'cloudtask_http_request_duration_seconds_bucket{job="cloudtask-api", pod="cloudtask-api-a", method="GET", route="/tasks/:id", le="0.5"}'
+        values: '0+30x20'
+      - series: 'cloudtask_http_request_duration_seconds_bucket{job="cloudtask-api", pod="cloudtask-api-a", method="GET", route="/tasks/:id", le="1.0"}'
+        values: '0+30x20'
+      - series: 'cloudtask_http_request_duration_seconds_bucket{job="cloudtask-api", pod="cloudtask-api-a", method="GET", route="/tasks/:id", le="+Inf"}'
+        values: '0+30x20'
+      - series: 'cloudtask_http_request_duration_seconds_count{job="cloudtask-api", pod="cloudtask-api-a", method="GET", route="/tasks/:id"}'
+        values: '0+30x20'
+    alert_rule_test:
+      - eval_time: 1m30s
+        alertname: CloudTaskHighP99Latency
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: CloudTaskHighP99Latency
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: cloudtask-api
+              category: latency
+              method: GET
+              route: /tasks/:id
+            exp_annotations:
+              summary: "CloudTask GET /tasks/:id P99 延迟超标"
+              description: "路由 GET /tasks/:id 在有效流量下 P99 延迟连续 2m 超过 250ms（当前 497.5ms）。"
+              runbook: "排查 PostgreSQL 慢查询、连接池竞争、cloudtask_db_load_slots_in_use 是否打满以及缓存穿透/失效。"
+
+  # 3. Normal 45s self-healing readiness dip (<2m) must NOT fire; >2m dip MUST fire.
+  - interval: 15s
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="cloudtask-dev", deployment="cloudtask-api"}'
+        values: '3x20'
+      - series: 'kube_deployment_status_replicas_ready{namespace="cloudtask-dev", deployment="cloudtask-api"}'
+        values: '3 2 2 2 3x16'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CloudTaskPodReadinessDegraded
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: CloudTaskPodReadinessDegraded
+        exp_alerts: []
+
+  - interval: 15s
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="cloudtask-dev", deployment="cloudtask-api"}'
+        values: '3x20'
+      - series: 'kube_deployment_status_replicas_ready{namespace="cloudtask-dev", deployment="cloudtask-api"}'
+        values: '3 2x16'
+    alert_rule_test:
+      - eval_time: 1m30s
+        alertname: CloudTaskPodReadinessDegraded
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: CloudTaskPodReadinessDegraded
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: cloudtask-api
+              category: availability
+              namespace: cloudtask-dev
+              deployment: cloudtask-api
+            exp_annotations:
+              summary: "CloudTask API Pod 就绪率低于 100%"
+              description: "Deployment cloudtask-dev/cloudtask-api 就绪率持续 2m 低于 100%（当前 66.67%），已超出正常单 Pod 自愈窗口（约 46s）。"
+              runbook: "执行 kubectl -n cloudtask-dev get pods 与 describe pod，重点排查 /readyz 依赖（PostgreSQL）与镜像/调度事件。"
+
+  # 4. >=2 restarts in 10m fires after 1m pending window.
+  - interval: 15s
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="cloudtask-dev", pod="cloudtask-api-abc", container="cloudtask-api"}'
+        values: '0x20 1x10 2x20'
+    alert_rule_test:
+      - eval_time: 7m30s
+        alertname: CloudTaskPodFrequentRestarts
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CloudTaskPodFrequentRestarts
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: cloudtask-api
+              category: availability
+              namespace: cloudtask-dev
+              pod: cloudtask-api-abc
+              container: cloudtask-api
+            exp_annotations:
+              summary: "CloudTask API Pod cloudtask-api-abc 频繁重启"
+              description: "Pod cloudtask-dev/cloudtask-api-abc 容器 cloudtask-api 在过去 10m 内重启次数达到 2 次。"
+              runbook: "执行 kubectl -n cloudtask-dev logs cloudtask-api-abc --previous 与 describe pod，确认是否为 OOMKilled、panic 或 livenessProbe 误杀。"
