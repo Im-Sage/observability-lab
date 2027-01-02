@@ -1,0 +1,94 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-rules
+  namespace: monitoring
+  labels:
+    app: prometheus
+data:
+  alerting_rules.yml: |
+    groups:
+      - name: cloudtask.business_and_latency
+        interval: 15s
+        rules:
+          - alert: CloudTaskOriginRateLimitHigh
+            expr: |
+              sum(
+                rate(cloudtask_rate_limit_rejected_total{job="cloudtask-api", resource="task_read_origin"}[1m])
+              ) > 1
+            for: 1m
+            labels:
+              severity: warning
+              service: cloudtask-api
+              category: traffic-protection
+            annotations:
+              summary: "CloudTask 回源限流 (429) 速率异常"
+              description: "task_read_origin 最近 1m 限流拒绝速率持续超过 1 req/s（当前 {{ $value | printf \"%.2f\" }} req/s），请排查缓存命中率下降、Redis 异常或突发热点回源。"
+              runbook: "检查 Grafana 缓存命中率与 Redis 日志，确认 cloudtask_cache_requests_total{result=\"error\"} 与 cloudtask_db_load_slots_in_use 趋势。"
+
+          - alert: CloudTaskHighP99Latency
+            expr: |
+              (
+                histogram_quantile(
+                  0.99,
+                  sum by (le, method, route) (
+                    rate(cloudtask_http_request_duration_seconds_bucket{job="cloudtask-api"}[2m])
+                  )
+                ) > 0.25
+              )
+              and
+              (
+                sum by (method, route) (
+                  rate(cloudtask_http_request_duration_seconds_count{job="cloudtask-api"}[2m])
+                ) > 0.5
+              )
+            for: 2m
+            labels:
+              severity: warning
+              service: cloudtask-api
+              category: latency
+            annotations:
+              summary: "CloudTask {{ $labels.method }} {{ $labels.route }} P99 延迟超标"
+              description: "路由 {{ $labels.method }} {{ $labels.route }} 在有效流量下 P99 延迟连续 2m 超过 250ms（当前 {{ $value | humanizeDuration }}）。"
+              runbook: "排查 PostgreSQL 慢查询、连接池竞争、cloudtask_db_load_slots_in_use 是否打满以及缓存穿透/失效。"
+
+      - name: cloudtask.availability
+        interval: 15s
+        rules:
+          - alert: CloudTaskPodReadinessDegraded
+            expr: |
+              (
+                sum by (namespace, deployment) (
+                  kube_deployment_status_replicas_ready{namespace="cloudtask-dev", deployment="cloudtask-api"}
+                )
+                /
+                (
+                  sum by (namespace, deployment) (
+                    kube_deployment_spec_replicas{namespace="cloudtask-dev", deployment="cloudtask-api"}
+                  ) > 0
+                )
+              ) < 1
+            for: 2m
+            labels:
+              severity: critical
+              service: cloudtask-api
+              category: availability
+            annotations:
+              summary: "CloudTask API Pod 就绪率低于 100%"
+              description: "Deployment {{ $labels.namespace }}/{{ $labels.deployment }} 就绪率持续 2m 低于 100%（当前 {{ $value | humanizePercentage }}），已超出正常单 Pod 自愈窗口（约 46s）。"
+              runbook: "执行 kubectl -n cloudtask-dev get pods 与 describe pod，重点排查 /readyz 依赖（PostgreSQL）与镜像/调度事件。"
+
+          - alert: CloudTaskPodFrequentRestarts
+            expr: |
+              sum by (namespace, pod, container) (
+                increase(kube_pod_container_status_restarts_total{namespace="cloudtask-dev", pod=~"cloudtask-api-.*"}[10m])
+              ) >= 2
+            for: 1m
+            labels:
+              severity: warning
+              service: cloudtask-api
+              category: availability
+            annotations:
+              summary: "CloudTask API Pod {{ $labels.pod }} 频繁重启"
+              description: "Pod {{ $labels.namespace }}/{{ $labels.pod }} 容器 {{ $labels.container }} 在过去 10m 内重启次数达到 {{ $value | printf \"%.0f\" }} 次。"
+              runbook: "执行 kubectl -n cloudtask-dev logs {{ $labels.pod }} --previous 与 describe pod，确认是否为 OOMKilled、panic 或 livenessProbe 误杀。"

@@ -1,0 +1,23 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: cloudtask-dev
+
+# Single-node cluster keeps memory overhead low on 4C16G GitHub Codespaces (~400MiB less than multi-node).
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      # CloudTask API (NodePort 30080 -> 127.0.0.1:8080)
+      - containerPort: 30080
+        hostPort: 8080
+        listenAddress: "127.0.0.1"
+        protocol: TCP
+      # Prometheus UI (NodePort 30090 -> 127.0.0.1:9090)
+      - containerPort: 30090
+        hostPort: 9090
+        listenAddress: "127.0.0.1"
+        protocol: TCP
+      # Grafana UI (NodePort 30300 -> 127.0.0.1:3000)
+      - containerPort: 30300
+        hostPort: 3000
+        listenAddress: "127.0.0.1"
+        protocol: TCP
