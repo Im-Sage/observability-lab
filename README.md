@@ -40,7 +40,7 @@ observability-lab/
 └── docs/
     └── notes/
         ├── day01-prometheus-self-scrape.md
-        └── stage03-monitoring-and-fault-drills.md  # [Stage 3] PromQL reference & record template
+        └── stage03-monitoring-and-fault-drills.md  # [Stage 3] PromQL reference & live drill report
 ```
 
 ## Quick Start (Stage 2: kind + Codespaces)
