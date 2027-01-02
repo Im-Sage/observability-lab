@@ -32,10 +32,15 @@ observability-lab/
 ├── scripts/
 │   ├── up-kind-lab.sh                     # One-click kind + cloudtask-api + monitoring launcher
 │   ├── verify-monitoring.sh               # Static (`--static`) and live cluster verification
-│   └── down-kind-lab.sh                   # Tear down kind cluster
+│   ├── down-kind-lab.sh                   # Tear down kind cluster
+│   ├── lib-experiment.sh                  # Shared helper library (port-forward, k6, PromQL snapshots)
+│   ├── exp-a-hotspot-ratelimit.sh         # [Stage 3] warm/cold/limit coalescing & 429 alert drill
+│   ├── exp-b-redis-outage.sh              # [Stage 3] Redis outage graceful-degradation drill
+│   └── exp-c-postgres-outage.sh           # [Stage 3] PostgreSQL outage /readyz & readiness alert drill
 └── docs/
     └── notes/
-        └── day01-prometheus-self-scrape.md
+        ├── day01-prometheus-self-scrape.md
+        └── stage03-monitoring-and-fault-drills.md  # [Stage 3] PromQL reference & record template
 ```
 
 ## Quick Start (Stage 2: kind + Codespaces)
@@ -57,6 +62,21 @@ observability-lab/
    ```bash
    ./scripts/down-kind-lab.sh
    ```
+
+## Stage 3: Monitoring Verification & Fault Drills
+
+With the `kind` stack running, run the reproducible end-to-end experiments (`k6` CLI is used if installed; otherwise Docker falls back to `grafana/k6:0.54.0` automatically) and record metrics/screenshots in [`docs/notes/stage03-monitoring-and-fault-drills.md`](docs/notes/stage03-monitoring-and-fault-drills.md):
+
+```bash
+# Experiment A: hotspot singleflight coalescing & sustained 429 rate-limit alert (add --quick for 10s debounce test)
+./scripts/exp-a-hotspot-ratelimit.sh --wait-resolve
+
+# Experiment B: Redis outage (scale to 0) graceful degradation & recovery
+./scripts/exp-b-redis-outage.sh
+
+# Experiment C: PostgreSQL outage (scale to 0) /readyz detachment & readiness alert (add --bounce-test for anti-flapping)
+./scripts/exp-c-postgres-outage.sh
+```
 
 ## Verification
 
